@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#111">
+    <title>Screen Alive - Air Monitor</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+            background: #000;
+            color: #fff;
+            overflow: hidden;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+        }
+        
+        #container {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        #toolbar {
+            background: #1a1a1a;
+            padding: 10px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            border-bottom: 1px solid #333;
+            flex-shrink: 0;
+        }
+        
+        #urlInput {
+            flex: 1;
+            padding: 10px 15px;
+            border: 1px solid #444;
+            border-radius: 8px;
+            background: #0a0a0a;
+            color: #fff;
+            font-size: 14px;
+        }
+        
+        #urlInput:focus {
+            outline: none;
+            border-color: #0fc;
+        }
+        
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            background: #333;
+            color: #fff;
+            font-size: 14px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        
+        .btn:active {
+            background: #444;
+        }
+        
+        .btn.primary {
+            background: #0fc;
+            color: #000;
+        }
+        
+        .btn.primary:active {
+            background: #0da;
+        }
+        
+        #keepAwakeBtn {
+            background: #f8f;
+            color: #000;
+        }
+        
+        #keepAwakeBtn.active {
+            background: #0fc;
+        }
+        
+        #webview {
+            flex: 1;
+            border: none;
+            width: 100%;
+            background: #111;
+        }
+        
+        #status {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.8);
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 12px;
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+        }
+        
+        #status.show {
+            opacity: 1;
+        }
+        
+        #fullscreenBtn {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: rgba(51,51,51,0.9);
+            border: none;
+            color: #fff;
+            font-size: 20px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .pulse {
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        /* Hide toolbar in fullscreen */
+        body.fullscreen #toolbar {
+            display: none;
+        }
+        
+        body.fullscreen #fullscreenBtn {
+            opacity: 0.3;
+        }
+        
+        body.fullscreen #fullscreenBtn:hover {
+            opacity: 1;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div id="toolbar">
+            <input type="text" id="urlInput" placeholder="Enter URL (e.g., 192.168.4.1)" value="192.168.4.1">
+            <button class="btn primary" onclick="loadUrl()">Go</button>
+            <button id="keepAwakeBtn" class="btn" onclick="toggleKeepAwake()">Keep On</button>
+        </div>
+        <iframe id="webview" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+    </div>
+    
+    <div id="status"></div>
+    
+    <button id="fullscreenBtn" onclick="toggleFullscreen()">⛶</button>
+
+    <script>
+        const webview = document.getElementById('webview');
+        const urlInput = document.getElementById('urlInput');
+        const keepAwakeBtn = document.getElementById('keepAwakeBtn');
+        const status = document.getElementById('status');
+        
+        let wakeLock = null;
+        let keepAwakeInterval = null;
+        
+        // Load default URL
+        window.addEventListener('load', () => {
+            loadUrl();
+        });
+        
+        function loadUrl() {
+            let url = urlInput.value.trim();
+            if (!url.startsWith('http://') && !url.startsWith('https://')) {
+                url = 'http://' + url;
+            }
+            webview.src = url;
+            showStatus('Loading: ' + url);
+        }
+        
+        function showStatus(msg) {
+            status.textContent = msg;
+            status.classList.add('show');
+            setTimeout(() => status.classList.remove('show'), 3000);
+        }
+        
+        // Keep Screen On using Wake Lock API
+        async function toggleKeepAwake() {
+            if (wakeLock && !wakeLock.released) {
+                // Release wake lock
+                await wakeLock.release();
+                wakeLock = null;
+                keepAwakeBtn.classList.remove('active');
+                keepAwakeBtn.textContent = 'Keep On';
+                stopKeepAwakeFallback();
+                showStatus('Screen can now sleep');
+            } else {
+                // Request wake lock
+                try {
+                    if ('wakeLock' in navigator) {
+                        wakeLock = await navigator.wakeLock.request('screen');
+                        wakeLock.addEventListener('release', () => {
+                            keepAwakeBtn.classList.remove('active');
+                            keepAwakeBtn.textContent = 'Keep On';
+                        });
+                        keepAwakeBtn.classList.add('active');
+                        keepAwakeBtn.textContent = 'Keep On ✓';
+                        showStatus('Screen will stay ON');
+                    } else {
+                        // Fallback for browsers without Wake Lock API
+                        startKeepAwakeFallback();
+                    }
+                } catch (err) {
+                    console.error('Wake Lock error:', err);
+                    startKeepAwakeFallback();
+                }
+            }
+        }
+        
+        // Fallback method using video playback
+        function startKeepAwakeFallback() {
+            keepAwakeBtn.classList.add('active');
+            keepAwakeBtn.textContent = 'Keep On ✓';
+            showStatus('Screen will stay ON (fallback mode)');
+            
+            // Prevent sleep by playing hidden video
+            const video = document.createElement('video');
+            video.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAACKBtZGF0AAAC'; // 1px blank video
+            video.loop = true;
+            video.muted = true;
+            video.playsInline = true;
+            video.style.position = 'absolute';
+            video.style.opacity = '0';
+            video.style.width = '1px';
+            video.style.height = '1px';
+            document.body.appendChild(video);
+            video.play().catch(() => {});
+            
+            // Also use NoSleep.js approach
+            keepAwakeInterval = setInterval(() => {
+                // Simulate user activity
+                const event = new MouseEvent('mousemove', {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: 1,
+                    clientY: 1
+                });
+                document.dispatchEvent(event);
+            }, 30000); // Every 30 seconds
+        }
+        
+        function stopKeepAwakeFallback() {
+            if (keepAwakeInterval) {
+                clearInterval(keepAwakeInterval);
+                keepAwakeInterval = null;
+            }
+            const videos = document.querySelectorAll('video[src^="data:"]');
+            videos.forEach(v => v.remove());
+        }
+        
+        // Fullscreen toggle
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {});
+                document.body.classList.add('fullscreen');
+            } else {
+                document.exitFullscreen();
+                document.body.classList.remove('fullscreen');
+            }
+        }
+        
+        // Handle iframe load events
+        webview.addEventListener('load', () => {
+            showStatus('Page loaded');
+        });
+        
+        // Re-acquire wake lock on visibility change
+        document.addEventListener('visibilitychange', async () => {
+            if (document.visibilityState === 'visible' && wakeLock && wakeLock.released) {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                } catch (err) {
+                    console.error('Failed to re-acquire wake lock:', err);
+                }
+            }
+        });
+        
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && document.activeElement === urlInput) {
+                loadUrl();
+            }
+            if (e.key === 'F11') {
+                e.preventDefault();
+                toggleFullscreen();
+            }
+        });
+        
+        // Auto-enable keep awake on load (optional)
+        // setTimeout(toggleKeepAwake, 1000);
+    </script>
+</body>
+</html>
